@@ -1,0 +1,40 @@
+{
+    "init_pose": [
+        6,
+        6,
+        0
+    ],
+    "poses_after_displacements": [
+        [
+            7,
+            7,
+            0
+        ],
+        [
+            8,
+            6,
+            1.57
+        ],
+        [
+            10,
+            5,
+            4.71
+        ],
+        [
+            8,
+            3,
+            4.71
+        ],
+        [
+            3,
+            7,
+            1.5699999999999998
+        ],
+        [
+            2,
+            10,
+            1.5699999999999998
+        ]
+    ],
+    "note": "Unwrapped headings; compare angular errors modulo 2*pi. Debug/evaluation only; do not supply to the estimator."
+}

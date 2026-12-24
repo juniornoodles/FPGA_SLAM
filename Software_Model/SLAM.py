@@ -13,7 +13,7 @@ class Enviornment:
         self.cols = enviornment["width"]
         self.rows = enviornment["height"]
         self.obstacles = enviornment["obstacles"]
-        self.bounds = [[0,0], [0,self.rows-1], [self.cols-1, self.rows-1], [self.cols-1, 0]]
+        self.bounds = [[0,0], [0,self.rows], [self.cols, self.rows], [self.cols, 0]]
         self.pose = enviornment["init_pose"]
         self.max_range = enviornment["max_range"]
         self.fig, self.ax = plt.subplots()
@@ -60,11 +60,12 @@ class Enviornment:
 
 
 class Occupancy_Grid:
-    def __init__(self, cols: int, rows: int, tile_size: int):
+    def __init__(self, cols: int, rows: int, tile_size: float):
         # initialize occupancy grid
         self.fig, self.ax = plt.subplots()
-        self.grid = [[.5 for _ in range((int)(cols/tile_size))] for _ in range((int)(rows/tile_size))]
-        self.estimated_pose = [cols/2,rows/2,0]
+        self.grid = [[0 for _ in range((int)(cols/tile_size))] for _ in range((int)(rows/tile_size))]
+        self.estimated_pose = [2,2,0]
+        #self.estimated_pose = [cols/2,rows/2,0]
         self.scan_hits = []
         self.tiles_checked = []
         self.prev_odom = [0, 0, 0]
@@ -73,10 +74,11 @@ class Occupancy_Grid:
         self.Y_STEP = .05
         self.THETA_STEP = math.radians(2)
         self.STEPS = 11
-        self.HIT_INCREMENT = 0.8473/2
-        self.FREE_INCREMENT = -0.4055/2
+        self.HIT_INCREMENT = 0.8473
+        self.FREE_INCREMENT = -0.4055
         self.HIT_LIMIT = 4
         self.FREE_LIMIT = -4
+        self.OCCUPIED_THRESHOLD = 0.4054
 
         colors = ListedColormap(["grey", "white", "black"])
         self.grid_image = self.ax.imshow(
@@ -192,7 +194,7 @@ class Occupancy_Grid:
             
 
     def Scan_Match(self, lidar_readings: list[tuple[float,float,bool]], 
-                   odom_reading: tuple[float, float, float]):
+                   odom_reading: tuple[float, float, float], printt: bool):
         #function to perform scan matching. takes in lidar measurements and the odom measurement
         #returns the most likley position
         displacement = []
@@ -200,15 +202,17 @@ class Occupancy_Grid:
             displacement.append(odom_reading[i] - self.prev_odom[i])
         self.prev_odom = [odom_reading[0],odom_reading[1],odom_reading[2]]
         lidar_hits = []
-        max_score = -1
-        best_pose = [odom_reading[0],odom_reading[1],odom_reading[2]]
-        best_distance = 1000000
+        max_score = float("-inf")
         for lidar_reading in lidar_readings:
             if lidar_reading[2]:
                 lidar_hits.append(lidar_reading)
         start_pose = [self.estimated_pose[0] + displacement[0] - (self.X_STEP*(self.STEPS-1)/2),
                       self.estimated_pose[1] + displacement[1] - (self.Y_STEP*(self.STEPS-1)/2),
                       self.estimated_pose[2] + displacement[2] - (self.THETA_STEP*(self.STEPS-1)/2)
+        ]
+        best_pose = [self.estimated_pose[0] + displacement[0],
+                      self.estimated_pose[1] + displacement[1],
+                      self.estimated_pose[2] + displacement[2]
         ]
         current_pose = [start_pose[0], start_pose[1], start_pose[2]]
         for i in range(self.STEPS):
@@ -222,30 +226,27 @@ class Occupancy_Grid:
                         y = current_pose[1] + distance * math.sin(angle)
                         x = math.floor(round(x, 5)/self.tile_size)
                         y = math.floor(round(y, 5)/self.tile_size)
-                        #if i == 0 and j == 0:
-                            #print(distance, angle, x, y)
-                        points += self.grid[y%len(self.grid)][x%len(self.grid[0])]
-                    if points > max_score:
+                        if self.grid[y%len(self.grid)][x%len(self.grid[0])] > self.OCCUPIED_THRESHOLD:
+                            points += 1
+                    mid = (self.STEPS-1)/2
+                    hit_scale = 1 + (int)(len(lidar_hits)/64)
+                    distance = abs(i - mid) + abs(j - mid) + abs(k - mid)
+                    points -= (distance * hit_scale)
+                    if points >= max_score:
                         max_score = points
-                        best_pose = [current_pose[0], current_pose[1], current_pose[2]]
-                        mid = (self.STEPS-1)/2
-                        best_distance = abs(i - mid) + abs(j - mid) + abs(k - mid)
-                    elif points == max_score:
-                        distance = abs(i - mid) + abs(j - mid) + abs(k - mid)
-                        if distance < best_distance:
-                            best_distance = distance
-                            best_pose = [current_pose[0], current_pose[1], current_pose[2]]
+                        best_pose = [current_pose[0],current_pose[1],current_pose[2],5]
                     current_pose[0] = current_pose[0] + self.X_STEP
+                    
                 current_pose[1] = current_pose[1] + self.Y_STEP
                 current_pose[0] = start_pose[0]
             current_pose[2] = current_pose[2] + self.THETA_STEP
             current_pose[1] = start_pose[1]
         self.estimated_pose = best_pose
-        print(best_pose, max_score/len(lidar_hits), best_distance)
+        print(best_pose, max_score, len(lidar_hits))
         for lidar_reading in lidar_readings:
             self.Update_Occupancy_Grid(best_pose, lidar_reading)
-            self.grid_image.set_data(self.grid)
-            plt.pause(0.05)
+            self.grid_image.set_data(self.probability_grid())
+            #plt.pause(0.00000001)
         self.scan_hits.clear()
 
 
@@ -257,3 +258,47 @@ def cross(a, b):
 
 
 
+def main():
+    e = Enviornment("slam_test_suite/06_asymmetric_clutter/env.json")
+    with open("slam_test_suite/06_asymmetric_clutter/movements_noisy.json", "r") as f:
+        movements = json.load(f)    
+    readings = []
+    x_pose = e.pose[0]
+    y_pose = e.pose[1]
+    t_pose = e.pose[2]
+    x_odom = y_odom= t_odom = 0
+    plt.ion()
+
+    
+    
+    for i in range(360):
+        readings.append(e.Lidar_Reading((i/360)*2*math.pi))
+    for reading in readings:
+        e.o.Update_Occupancy_Grid(e.o.estimated_pose, reading)
+        e.o.grid_image.set_data(e.o.probability_grid())
+        #plt.pause(0.00000001)
+
+    displacements = movements["displacements"]
+    odom_readings = movements["odom_readings"]
+    for i in range(len(displacements)):
+        x_pose += displacements[i][0]
+        y_pose += displacements[i][1]
+        t_pose += displacements[i][2]
+        x_odom += odom_readings[i][0]
+        y_odom += odom_readings[i][1]
+        t_odom += odom_readings[i][2]
+        e.update_pose([x_pose,y_pose,t_pose])
+        e.o.scan_hits.clear()
+        readings.clear()
+        e.o.tiles_checked.clear()
+        for j in range(360):
+            readings.append(e.Lidar_Reading((j/360)*2*math.pi))
+        e.o.Scan_Match(readings, [x_odom,y_odom,t_odom],i==10)
+        print(e.pose)
+        
+
+    
+    plt.ioff()
+    plt.show()
+if __name__ == '__main__':
+    main()  
